@@ -117,6 +117,12 @@ kubectl get pods               # 3 pods
 - The **digest** printed by `push` and `pull` is the same. That proves it's the identical artifact.
 - `helm uninstall` also deletes the release's revision secrets, so the history starts over from revision 1.
 
+**After feedback:** the package also contained `values-staging.yaml`. I added `values-*.yaml` to `myapi/.helmignore`, so only the main `values.yaml` is packaged. The staging file stays in the repo and is passed with `-f`.
+```bash
+helm package myapi -d /tmp
+tar -tzf /tmp/myapi-0.3.0.tgz      # values.yaml only, no values-staging.yaml
+```
+
 ---
 
 ## Exercise 4 - Subchart with a toggle
@@ -199,6 +205,15 @@ kubectl delete ns monitoring
 ```
 
 `helm uninstall` does **not** remove CRDs. Deleting a CRD deletes every custom resource of that type in the whole cluster, so Helm leaves that decision to the operator. I verified that nothing else used them and removed them manually.
+
+**After feedback:** the first cleanup removed only the third-party release. Full cleanup of my own release and namespace:
+```bash
+helm uninstall myapi -n class5
+helm uninstall myrelease -n class5            # class demo release in the same namespace
+kubectl delete ns class5
+helm uninstall my-nginx nginx-1792156378 -n default   # leftovers from an earlier class
+helm list -A                                  # empty
+```
 
 ---
 
