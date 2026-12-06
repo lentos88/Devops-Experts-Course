@@ -226,3 +226,5 @@ helm list -A                                  # empty
 - **Rollback = a new revision.** History is kept as Secrets.
 - **Subcharts in `charts/` are always rendered.** A `condition` makes them optional.
 - **`helm uninstall` leaves CRDs behind.** Cleaning them up is a manual, deliberate step.
+- **`.helmignore` controls what goes into `helm package`.** Environment files like `values-staging.yaml` stay in the repo but out of the published chart.
+- **Clean up everything means every release and namespace I created, not only the third-party one.** `helm list -A` should be empty at the end.
