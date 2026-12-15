@@ -1,0 +1,1660 @@
+suite: Configuration as Code
+templates:
+  - jcasc-config.yaml
+tests:
+  - it: default config
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: omit traits when the cloud traits list is empty
+    set:
+      controller:
+        cloudTraits: []
+    asserts:
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?m)^      traits:'
+  - it: add ephemeralContainer to the default cloud
+    set:
+      controller:
+        cloudTraits:
+          - ephemeralContainer
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "kubernetes"\n      traits:\n        - ephemeralContainer\n      namespace:'
+  - it: add traits to an additional cloud without changing the default cloud
+    set:
+      additionalClouds:
+        remote-cloud:
+          kubernetesURL: https://api.remote-cloud.com
+          controller:
+            cloudTraits:
+              - ephemeralContainer
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "kubernetes"\n      namespace:'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud"\n      traits:\n        - ephemeralContainer\n      namespace:'
+  - it: override inherited traits on an additional cloud
+    set:
+      controller:
+        cloudTraits:
+          - ephemeralContainer
+      additionalClouds:
+        remote-cloud:
+          kubernetesURL: https://api.remote-cloud.com
+          controller:
+            cloudTraits:
+              - customTrait
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "kubernetes"\n      traits:\n        - ephemeralContainer\n      namespace:'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud"\n      traits:\n        - customTrait\n      namespace:'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud".*\n      traits:\n        - customTrait\n      namespace:.*\n      restrictedPssSecurityContext: false\n      serverUrl: "https://api.remote-cloud.com"'
+  - it: inherit default traits on an additional cloud
+    set:
+      controller:
+        cloudTraits:
+          - ephemeralContainer
+      additionalClouds:
+        remote-cloud:
+          kubernetesURL: https://api.remote-cloud.com
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud"\n      traits:\n        - ephemeralContainer\n      namespace:'
+  - it: clear inherited traits on an additional cloud
+    set:
+      controller:
+        cloudTraits:
+          - ephemeralContainer
+      additionalClouds:
+        remote-cloud:
+          controller:
+            cloudTraits: []
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "kubernetes"\n      traits:\n        - ephemeralContainer\n      namespace:'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud"\n      namespace:'
+  - it: agent image fields are evaluated with tpl
+    release:
+      namespace: default
+    set:
+      controller:
+        image:
+          repository: myrepo/controller
+          tag: my-controller-tag
+      agent:
+        image:
+          registry: myregistry.example.com
+          repository: "{{ .Values.controller.image.repository }}-agent"
+          tag: "{{ .Values.controller.image.tag }}"
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'image: "myregistry\.example\.com/myrepo/controller-agent:my-controller-tag"'
+  - it: agent namespace and templates
+    release:
+      namespace: controller-namespace
+    set:
+      additionalAgents:
+        maven:
+          namespace: maven
+          podName: maven
+          customJenkinsLabels: maven
+          image:
+            repository: jenkins/jnlp-agent-maven
+            tag: latest
+        python:
+          podName: python
+          customJenkinsLabels: python
+          sideContainerName: python
+          image:
+            repository: python
+            tag: "3"
+          command: /bin/sh -c
+          args: "cat"
+          TTYEnabled: true
+      agent:
+        namespace: jenkins-agents
+        podTemplates:
+          python3: |-
+            - name: python3
+              label: jenkins-python3
+              serviceAccount: jenkins
+              containers:
+                - name: python
+                  image: python:3
+                  command: "/bin/sh -c"
+                  args: "cat"
+                  ttyEnabled: true
+                  privileged: true
+                  resourceRequestCpu: "400m"
+                  resourceRequestMemory: "512Mi"
+                  resourceRequestEphemeralStorage: "1Gi"
+                  resourceLimitCpu: "1"
+                  resourceLimitMemory: "1024Mi"
+                  resourceLimitEphemeralStorage: "2Gi"
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: customized config
+    set:
+      controller:
+        disableRememberMe: true
+        executorMode: EXCLUSIVE
+        numExecutors: 1
+        enableRawHtmlMarkupFormatter: true
+        JCasC:
+          authorizationStrategy: |-
+            globalMatrix:
+              permissions:
+                - "Overall/Read:anonymous"
+          configScripts:
+            welcome-message: |
+              jenkins:
+                systemMessage: Welcome to our CI\CD server.  This Jenkins is configured and managed 'as code'.
+          securityRealm: local
+        jenkinsAdminEmail: admin@example.org
+        ingress:
+          hostName: jenkins.example.com
+          tls:
+            - hosts:
+                - jenkins.example.com
+              secretName: tlsSecret
+      agent:
+        namespace: default
+        containerCap: 22
+        jnlpregistry: private.registry.com
+        defaultsProviderTemplate: my-defaults
+        kubernetesConnectTimeout: 11
+        kubernetesReadTimeout: 12
+        podName: my-agent
+        sideContainerName: sideContainer
+        alwaysPullImage: true
+        command: /bin/command
+        image:
+          repository: my-image/jnlp
+          tag: v1.2.3
+        privileged: true
+        resources:
+          limits:
+            cpu: 1024m
+            memory: 1Gi
+            ephemeralStorage: 1Gi
+          requests:
+            cpu: 756m
+            memory: 768Mi
+            ephemeralStorage: 512Mi
+        runAsUser: 2000
+        runAsGroup: 2000
+        TTYEnabled: true
+        workingDir: /workdir
+        envVars:
+          - name: VAR
+            value: value
+        idleMinutes: 30
+        imagePullSecretName: pullSecret
+        nodeSelector:
+          jenkins-agent: v1
+          selector: abc
+        podRetention: onFailure
+        connectTimeout: 111
+        volumes:
+          - type: ConfigMap
+            configMapName: myconfigmap
+            mountPath: /var/myapp/myconfigmap
+          - type: EmptyDir
+            mountPath: /var/myapp/myemptydir
+            memory: false
+          - type: HostPath
+            hostPath: /var/lib/containers
+            mountPath: /var/myapp/myhostpath
+          - type: Nfs
+            mountPath: /var/myapp/mynfs
+            readOnly: false
+            serverAddress: "192.0.2.0"
+            serverPath: /var/lib/containers
+          - type: PVC
+            claimName: mypvc
+            mountPath: /var/myapp/mypvc
+            readOnly: false
+          - type: Secret
+            defaultMode: "600"
+            mountPath: /var/myapp/mysecret
+            secretName: mysecret
+          - type: EphemeralVolume
+            mountPath: /var/myapp/myephemeralvolume
+            accessModes: ReadWriteOnce
+            requestsSize: 2Gi
+            storageClassName: test-storageclass
+        annotations:
+          ci.jenkins-agent/test: "custom"
+        yamlTemplate: |-
+          apiVersion: v1
+          kind: Pod
+          spec:
+            tolerations:
+            - key: "key"
+              operator: "Equal"
+              value: "value"
+        yamlMergeStrategy: merge
+      serviceAccountAgent:
+        name: agent-serviceaccount
+    release:
+      name: my-release
+      namespace: other
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        isKind:
+          of: ConfigMap
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: my-release-jenkins-jenkins-config-welcome-message
+      - documentIndex: 0
+        equal:
+          path: metadata.namespace
+          value: other
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - documentIndex: 1
+        isKind:
+          of: ConfigMap
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: my-release-jenkins-jenkins-jcasc-config
+      - documentIndex: 1
+        equal:
+          path: metadata.namespace
+          value: other
+      - documentIndex: 0
+        equal:
+          path: metadata.labels.my-release-jenkins-jenkins-config
+          value: "true"
+      - documentIndex: 1
+        equal:
+          path: metadata.labels.my-release-jenkins-jenkins-config
+          value: "true"
+      - documentIndex: 0
+        equal:
+          path: data
+          value:
+            welcome-message.yaml: |-
+              jenkins:
+                systemMessage: Welcome to our CI\CD server.  This Jenkins is configured and managed 'as code'.
+      - documentIndex: 1
+        matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: custom dynamic pvc workspace volume
+    set:
+      agent:
+        workspaceVolume:
+          type: "DynamicPVC"
+          accessModes: "ReadWriteOnce"
+          requestsSize: "2Gi"
+          storageClassName: "gp2"
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: custom emptyDir workspace volume
+    set:
+      agent:
+        workspaceVolume:
+          type: "EmptyDir"
+          memory: true
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: custom hostPath workspace volume
+    set:
+      agent:
+        workspaceVolume:
+          type: "HostPath"
+          hostPath: "/data"
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: custom nfs workspace volume
+    set:
+      agent:
+        workspaceVolume:
+          type: "Nfs"
+          readOnly: false
+          serverAddress: "1.1.1.1"
+          serverPath: "/data"
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: custom pvc workspace volume
+    set:
+      agent:
+        workspaceVolume:
+          type: "PVC"
+          claimName: "my-claim"
+          readOnly: false
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: custom other workspace volume
+    set:
+      agent:
+        workspaceVolume:
+          type: "persistentVolumeClaimWorkspaceVolume"
+          claimName: "my-claim"
+          readOnly: false
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: disable helm.sh label
+    set:
+      renderHelmLabels: false
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            RELEASE-NAME-jenkins-jenkins-config: "true"
+            app.kubernetes.io/component: jenkins-controller
+            app.kubernetes.io/instance: RELEASE-NAME
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/name: jenkins
+  - it: disable agents
+    release:
+      namespace: controller-namespace
+    set:
+      agent.enabled: false
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: disable default config
+    set:
+      controller.JCasC.defaultConfig: false
+    asserts:
+      - hasDocuments:
+          count: 2
+  - it: custom jenkins label
+    set:
+      controller:
+        customJenkinsLabels: ["testlabel"]
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: adds custom labels on agent pods
+    set:
+      agent:
+        podLabels:
+          label-one: value-one
+          label-two: true
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: disable useDefaultServiceAccount
+    set:
+      agent:
+        useDefaultServiceAccount: false
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: set agent.serviceAccount
+    set:
+      agent:
+        serviceAccount: "testing"
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: legacyRemotingSecurityEnabled = false
+    release:
+      namespace: default
+    set:
+      controller:
+        legacyRemotingSecurityEnabled: false
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: legacyRemotingSecurityEnabled = true
+    release:
+      namespace: default
+    set:
+      controller:
+        legacyRemotingSecurityEnabled: true
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: empty projectNamingStrategy
+    release:
+      namespace: default
+    set:
+      controller:
+        projectNamingStrategy:
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: non-string projectNamingStrategy
+    release:
+      namespace: default
+    set:
+      controller:
+        projectNamingStrategy:
+          myConfiguration:
+            mySetting1: true
+            mySetting2: something
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: specify security settings without apiToken override
+    release:
+      namespace: default
+    set:
+      controller:
+        JCasC:
+          security:
+            gitHostKeyVerificationConfiguration:
+              sshHostKeyVerificationStrategy: "acceptFirstConnectionStrategy"
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: specify security settings with apiToken override
+    release:
+      namespace: default
+    set:
+      controller:
+        JCasC:
+          security:
+            apiToken: overridden
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: specify additional container
+    release:
+      namespace: default
+    set:
+      agent:
+        additionalContainers:
+          - sideContainerName: dind
+            image:
+              repository: docker
+              tag: dind
+            command: dockerd-entrypoint.sh
+            args: ""
+            privileged: true
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: render an additional container that sets only some resources or no args
+    release:
+      namespace: default
+    set:
+      agent:
+        additionalContainers:
+          - sideContainerName: requests-only
+            image:
+              repository: docker
+              tag: dind
+            args: ""
+            resources:
+              requests:
+                cpu: 500m
+                memory: 1Gi
+          - sideContainerName: limits-only
+            image:
+              repository: docker
+              tag: dind
+            args: ""
+            resources:
+              limits:
+                cpu: "2"
+          - sideContainerName: no-args
+            image:
+              repository: busybox
+              tag: latest
+          - sideContainerName: empty-resources
+            image:
+              repository: busybox
+              tag: latest
+            args: ""
+            resources: {}
+          - sideContainerName: full-resources
+            image:
+              repository: busybox
+              tag: latest
+            args: ""
+            resources:
+              limits:
+                cpu: "2"
+                memory: 2Gi
+              requests:
+                cpu: "1"
+                memory: 1Gi
+    asserts:
+      - isKind:
+          of: ConfigMap
+      # a missing limits or requests map renders empty, like a missing field in one
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "requests-only"\n(?:[ ]+(?:\w|- envVar:)[^\n]*\n)*?[ ]+resourceLimitCpu: \n[ ]+resourceLimitMemory: \n[ ]+resourceRequestCpu: 500m\n[ ]+resourceRequestMemory: 1Gi\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "limits-only"\n(?:[ ]+(?:\w|- envVar:)[^\n]*\n)*?[ ]+resourceLimitCpu: 2\n[ ]+resourceLimitMemory: \n[ ]+resourceRequestCpu: \n[ ]+resourceRequestMemory: \n'
+      # without args, the container gets empty args and the resources of the agent
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "no-args"\n[ ]+alwaysPullImage: false\n[ ]+args: ""\n(?:[ ]+(?:\w|- envVar:)[^\n]*\n)*?[ ]+resourceLimitCpu: 512m\n[ ]+resourceLimitMemory: 512Mi\n[ ]+resourceRequestCpu: 512m\n[ ]+resourceRequestMemory: 512Mi\n'
+      # an empty resources map is the same as none: the resources of the agent
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "empty-resources"\n(?:[ ]+(?:\w|- envVar:)[^\n]*\n)*?[ ]+resourceLimitCpu: 512m\n[ ]+resourceLimitMemory: 512Mi\n[ ]+resourceRequestCpu: 512m\n[ ]+resourceRequestMemory: 512Mi\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "full-resources"\n(?:[ ]+(?:\w|- envVar:)[^\n]*\n)*?[ ]+resourceLimitCpu: 2\n[ ]+resourceLimitMemory: 2Gi\n[ ]+resourceRequestCpu: 1\n[ ]+resourceRequestMemory: 1Gi\n'
+  - it: render an additional container with partial resources in an additional agent
+    release:
+      namespace: default
+    set:
+      additionalAgents:
+        maven:
+          podName: maven
+          customJenkinsLabels: maven
+          resources:
+            limits:
+              cpu: "3"
+          additionalContainers:
+            - sideContainerName: maven-sidecar
+              image:
+                repository: busybox
+                tag: latest
+              resources:
+                requests:
+                  cpu: 250m
+            - sideContainerName: maven-inherited
+              image:
+                repository: busybox
+                tag: latest
+    asserts:
+      # a container without resources uses those of the additional agent it is added to
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "maven-inherited"\n(?:[ ]+(?:\w|- envVar:)[^\n]*\n)*?[ ]+resourceLimitCpu: 3\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "maven-sidecar"\n(?:[ ]+(?:\w|- envVar:)[^\n]*\n)*?[ ]+resourceLimitCpu: \n[ ]+resourceLimitMemory: \n[ ]+resourceRequestCpu: 250m\n[ ]+resourceRequestMemory: \n'
+  - it: preserve zero user and group IDs for the default agent
+    set:
+      agent:
+        runAsUser: 0
+        runAsGroup: 0
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)- name: "default".*runAsUser: 0.*runAsGroup: 0'
+  - it: preserve zero user and group IDs for additional containers
+    set:
+      agent:
+        runAsUser: 1000
+        runAsGroup: 1000
+        additionalContainers:
+          - sideContainerName: root-container
+            image:
+              repository: docker
+              tag: dind
+            args: ""
+            runAsUser: 0
+            runAsGroup: 0
+          - sideContainerName: inherited-container
+            image:
+              repository: busybox
+              tag: latest
+            args: ""
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)- name: "root-container".*runAsUser: 0.*runAsGroup: 0'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)- name: "inherited-container".*runAsUser: 1000.*runAsGroup: 1000'
+  - it: preserve zero user and group IDs for additional agents
+    set:
+      agent:
+        disableDefaultAgent: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      additionalAgents:
+        root-agent:
+          podName: root-agent
+          runAsUser: 0
+          runAsGroup: 0
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)- name: "root-agent".*runAsUser: 0.*runAsGroup: 0'
+  - it: preserve zero user and group IDs for additional agents in additional clouds
+    set:
+      agent:
+        disableDefaultAgent: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      additionalAgents:
+        root-agent:
+          podName: root-agent
+          runAsUser: 0
+          runAsGroup: 0
+      additionalClouds:
+        remote-cloud:
+          kubernetesURL: https://api.remote-cloud.com
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "remote-cloud".*- name: "root-agent".*runAsUser: 0.*runAsGroup: 0'
+  - it: allow additional agents to disable settings enabled on the default agent
+    set:
+      agent:
+        disableDefaultAgent: true
+        privileged: true
+        alwaysPullImage: true
+      additionalAgents:
+        unprivileged-agent:
+          podName: unprivileged-agent
+          privileged: false
+          alwaysPullImage: false
+        inheriting-agent:
+          podName: inheriting-agent
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)- name: "unprivileged-agent".*alwaysPullImage: false.*privileged: "false"'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)- name: "inheriting-agent".*alwaysPullImage: true.*privileged: "true".*- name: "unprivileged-agent"'
+  - it: allow additional agents in additional clouds to disable settings enabled on the default agent
+    set:
+      agent:
+        disableDefaultAgent: true
+        privileged: true
+      additionalAgents:
+        unprivileged-agent:
+          podName: unprivileged-agent
+          privileged: false
+      additionalClouds:
+        remote-cloud:
+          kubernetesURL: https://api.remote-cloud.com
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "remote-cloud".*- name: "unprivileged-agent".*privileged: "false"'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'privileged: "true"'
+  - it: specify additional container and overwrite in additional agent
+    release:
+      namespace: default
+    set:
+      agent:
+        additionalContainers:
+          - sideContainerName: dind
+            image:
+              repository: docker
+              tag: dind
+            command: dockerd-entrypoint.sh
+            args: ""
+            privileged: true
+      additionalAgents:
+        additional-agent:
+          podName: additional-agent
+          additionalContainers:
+            - sideContainerName: additional
+              image:
+                repository: my-additional-container-image
+                tag: latest
+              command: entrypoint.sh
+              args: arg1 arg2
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: specify additional container and clear in additional agent
+    release:
+      namespace: default
+    set:
+      agent:
+        additionalContainers:
+          - sideContainerName: dind
+            image:
+              repository: docker
+              tag: dind
+            command: dockerd-entrypoint.sh
+            args: ""
+            privileged: true
+      additionalAgents:
+        additional-agent:
+          podName: additional-agent
+          additionalContainers: []
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: configure hostnetworking to agent
+    release:
+      namespace: default
+    set:
+      agent:
+        hostNetworking: true
+    asserts:
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: set secretEnvVars
+    set:
+      agent:
+        secretEnvVars:
+          - key: UNITTEST_PATH
+            secretKey: UNITTEST_K8S_PATH
+            secretName: k8s-unittest-secret-name
+        envVars:
+          - name: UNITTEST_ENV
+            value: testvalue
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: quote agent envVars values
+    set:
+      agent:
+        envVars:
+          - name: NO_PROXY
+            value: "*.svc,localhost"
+          - name: JAVA_OPTS
+            value: "-Dfoo=bar #baz"
+          - name: LABEL
+            value: "key: value"
+          - name: GREETING
+            value: 'say "hi"'
+          - name: AGENT_NAME
+            value: "{{ .Release.Name }}-agent"
+          - name: MULTI_LINE
+            value: "line1\nline2"
+          - name: WINDOWS_PATH
+            value: 'C:\tools\bin'
+          - name: LEADING_ZERO
+            value: "0123"
+          - name: YES_STRING
+            value: "yes"
+    release:
+      name: my-release
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: NO_PROXY\n\s+value: "\*\.svc,localhost"\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: JAVA_OPTS\n\s+value: "-Dfoo=bar #baz"\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: LABEL\n\s+value: "key: value"\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: GREETING\n\s+value: "say \\"hi\\""\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: AGENT_NAME\n\s+value: "my-release-agent"\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: MULTI_LINE\n\s+value: "line1\\nline2"\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: WINDOWS_PATH\n\s+value: "C:\\\\tools\\\\bin"\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: LEADING_ZERO\n\s+value: "0123"\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'key: YES_STRING\n\s+value: "yes"\n'
+  - it: set directConnection
+    set:
+      agent:
+        directConnection: true
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: set restrictedPssSecurityContext
+    set:
+      agent:
+        restrictedPssSecurityContext: true
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: agent with liveness probe
+    set:
+      agent:
+        livenessProbe:
+          execArgs: "cat /tmp/healthy"
+          failureThreshold: 3
+          initialDelaySeconds: 0
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 1
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: agents with liveness probe
+    set:
+      agent:
+        additionalContainers:
+          - sideContainerName: side-container
+            image:
+              repository: REPOSITORY
+              tag: TAG
+            args: ""
+            command: ""
+            livenessProbe:
+              execArgs: "cat /tmp/healthy"
+              failureThreshold: 3
+              initialDelaySeconds: 0
+              periodSeconds: 10
+              successThreshold: 1
+              timeoutSeconds: 1
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: additional clouds
+    set:
+      additionalClouds:
+        remote-cloud-1:
+          kubernetesURL: https://api.remote-cloud.com
+          credentialsId: "remote-cloud-token"
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: additional clouds inheriting additional agents
+    set:
+      additionalAgents:
+        maven:
+          namespace: maven
+          podName: maven
+          customJenkinsLabels: maven
+          image:
+            repository: jenkins/jnlp-agent-maven
+            tag: latest
+      additionalClouds:
+        remote-cloud-1:
+          kubernetesURL: https://api.remote-cloud.com
+          credentialsId: "remote-cloud-token"
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: inherited additional agents use the agent values of their additional cloud
+    set:
+      agent:
+        image:
+          repository: root-image
+          tag: "1"
+        runAsUser: 1000
+        privileged: true
+      additionalAgents:
+        maven:
+          podName: maven
+          customJenkinsLabels: maven
+          privileged: false
+      additionalClouds:
+        remote-cloud-1:
+          kubernetesURL: https://api.remote-cloud.com
+          agent:
+            image:
+              repository: cloud-image
+              tag: "2"
+            runAsUser: 2000
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      # the default cloud keeps the values of the default agent
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "maven"[\s\S]*image: "root-image:1"[\s\S]*name: "remote-cloud-1"'
+      # the additional cloud uses its own agent values for the maven agent it inherits, as for its default agent
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud-1"[\s\S]*name: "maven"[\s\S]*image: "cloud-image:2"'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud-1"[\s\S]*(image: "root-image:1"|runAsUser: 1000)'
+      # a value the inherited agent sets to false itself is kept
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud-1"[\s\S]*name: "maven"[\s\S]*privileged: "false"'
+  - it: an inherited additional agent that sets only part of its image takes the rest from the agent of its cloud
+    set:
+      agent:
+        image:
+          repository: root-image
+          tag: "1"
+      additionalAgents:
+        maven:
+          podName: maven
+          customJenkinsLabels: maven
+          image:
+            repository: maven-image
+      additionalClouds:
+        remote-cloud-1:
+          kubernetesURL: https://api.remote-cloud.com
+          agent:
+            image:
+              repository: cloud-image
+              tag: "2"
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "maven"[\s\S]*image: "maven-image:1"[\s\S]*name: "remote-cloud-1"[\s\S]*name: "maven"[\s\S]*image: "maven-image:2"'
+  - it: an additional agent that an additional cloud also defines uses the agent values of that cloud
+    set:
+      agent:
+        image:
+          repository: root-image
+          tag: "1"
+      additionalAgents:
+        maven:
+          podName: maven
+          customJenkinsLabels: maven
+      additionalClouds:
+        remote-cloud-1:
+          kubernetesURL: https://api.remote-cloud.com
+          agent:
+            image:
+              repository: cloud-image
+              tag: "2"
+          additionalAgents:
+            maven:
+              customJenkinsLabels: cloud-maven
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      # the cloud's own maven entry is merged with the inherited one and takes the image of the cloud's agent
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud-1"[\s\S]*name: "maven"[\s\S]*image: "cloud-image:2"[\s\S]*label: "[^"]*cloud-maven"'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote-cloud-1"[\s\S]*image: "root-image:1"'
+  - it: additional clouds overriding additional agents
+    set:
+      additionalAgents:
+        maven:
+          namespace: maven
+          podName: maven
+          customJenkinsLabels: maven
+          image:
+            repository: jenkins/jnlp-agent-maven
+            tag: latest
+      additionalClouds:
+        remote-cloud-1:
+          kubernetesURL: https://api.remote-cloud.com
+          credentialsId: "remote-cloud-token"
+          additionalAgentsOverride: true
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: do not pass the additional agents of one additional cloud to the next one
+    set:
+      additionalClouds:
+        cloud-a:
+          kubernetesURL: https://a.example.com
+          additionalAgentsOverride: true
+          additionalAgents:
+            gpu:
+              podName: gpu
+              nodeSelector:
+                accelerator: nvidia
+        cloud-b:
+          kubernetesURL: https://b.example.com
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "cloud-a".*- name: "default".*- name: "gpu".*nodeSelector: accelerator=nvidia.*name: "cloud-b"'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "cloud-b".*- name: "default"'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "cloud-b".*(- name: "gpu"|accelerator=nvidia)'
+  - it: keep the default agent on every additional cloud that inherits additional agents
+    set:
+      additionalAgents:
+        maven:
+          podName: maven
+      additionalClouds:
+        remote-1:
+          kubernetesURL: https://one.example.com
+        remote-2:
+          kubernetesURL: https://two.example.com
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "remote-1".*- name: "default".*- name: "maven".*name: "remote-2"'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "remote-2".*- name: "default".*- name: "maven"'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "remote-2".*- name: "maven".*- name: "maven"'
+  - it: render the custom pod templates of an additional cloud with the values of that cloud
+    set:
+      agent:
+        namespace: main-agents
+        podTemplates:
+          python: |
+            - name: python
+              label: {{ .Values.agent.namespace }}-python
+      additionalClouds:
+        remote-cloud:
+          kubernetesURL: https://api.remote-cloud.com
+          agent:
+            namespace: remote-agents
+    asserts:
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "kubernetes".*label: main-agents-python.*name: "remote-cloud"'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "remote-cloud".*label: remote-agents-python'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: '(?s)name: "remote-cloud".*label: main-agents-python'
+  - it: custom configmap annotations
+    set:
+      controller:
+        JCasC:
+          configMapAnnotations:
+            jenkins.example.com/anno1: "custom-annotation"
+            jenkins.example.com/anno2: "another-annotation"
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.annotations
+          value:
+            jenkins.example.com/anno1: "custom-annotation"
+            jenkins.example.com/anno2: "another-annotation"
+  - it: additional clouds set skipTlsVerify
+    set:
+      additionalClouds:
+        remote-cloud-1:
+          kubernetesURL: https://api.remote-cloud.com
+          credentialsId: "remote-cloud-token"
+          agent:
+            skipTlsVerify: true
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: additional clouds set usageRestricted
+    set:
+      additionalClouds:
+        remote-cloud-1:
+          kubernetesURL: https://api.remote-cloud.com
+          credentialsId: "remote-cloud-token"
+          agent:
+            usageRestricted: true
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: allow additional clouds to override inherited settings with false, 0, an empty string or an empty list
+    set:
+      credentialsId: main
+      agent:
+        skipTlsVerify: true
+        websocket: true
+        usageRestricted: true
+        containerCap: 10
+        garbageCollection:
+          enabled: true
+        envVars:
+          - name: INHERITED_VAR
+            value: x
+      additionalClouds:
+        remote:
+          kubernetesURL: https://remote.example.com
+          credentialsId: ""
+          agent:
+            skipTlsVerify: false
+            websocket: false
+            usageRestricted: false
+            containerCap: 0
+            garbageCollection:
+              enabled: false
+            envVars: []
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      # the default cloud keeps its values
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'containerCapStr: "10"\n\s+garbageCollection:'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'webSocket: true\n\s+skipTlsVerify: true\n\s+usageRestricted: true\n(?:.*\n)*?\s+name: "kubernetes"\n(?:.*\n)*?\s+credentialsId: "main"'
+      # the additional cloud uses its own false, 0 and "" values
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'containerCapStr: "0"\n(?:.*\n)*?\s+skipTlsVerify: false\n\s+usageRestricted: false\n(?:.*\n)*?\s+name: "remote"\n(?:.*\n)*?\s+credentialsId: ""'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'containerCapStr: "0"\n\s+garbageCollection:'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'containerCapStr: "0"\n(?:.*\n)*?\s+webSocket: true\n(?:.*\n)*?\s+name: "remote"'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'INHERITED_VAR[\s\S]*name: "remote"'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote"[\s\S]*INHERITED_VAR'
+  - it: allow the additional agents of an additional cloud to override inherited settings with false
+    set:
+      additionalAgents:
+        python:
+          podName: python
+          customJenkinsLabels: python
+          privileged: true
+      additionalClouds:
+        remote:
+          kubernetesURL: https://remote.example.com
+          additionalAgents:
+            python:
+              privileged: false
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "kubernetes"[\s\S]*privileged: "true"[\s\S]*name: "remote"'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote"[\s\S]*privileged: "true"'
+  - it: keep the inherited section when an additional cloud sets it to false or an empty string
+    set:
+      agent:
+        garbageCollection:
+          enabled: true
+        envVars:
+          - name: INHERITED_VAR
+            value: x
+        customJenkinsLabels:
+          - inherited-label
+      additionalAgents:
+        python:
+          podName: python
+          customJenkinsLabels: python
+      additionalClouds:
+        c:
+          kubernetesURL: https://c.example.com
+          agent:
+            garbageCollection: false
+          additionalAgents:
+            python: false
+        d:
+          kubernetesURL: https://d.example.com
+          agent: ""
+        e:
+          kubernetesURL: https://e.example.com
+          agent:
+            envVars: false
+            customJenkinsLabels: ""
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      # an empty value cannot replace a whole section, so both clouds inherit garbageCollection and the python agent
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "kubernetes"[\s\S]*garbageCollection:[\s\S]*name: "c"[\s\S]*name: "python"[\s\S]*garbageCollection:[\s\S]*name: "d"[\s\S]*name: "python"'
+      # an empty value other than [] cannot replace an inherited list either
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "e"[\s\S]*key: INHERITED_VAR[\s\S]*label: "RELEASE-NAME-jenkins-agent inherited-label"'
+  - it: handle the values that an additional cloud leaves empty (null)
+    set:
+      kubernetesServerCertificate: CERTDATA
+      controller:
+        cloudTraits:
+          - ephemeralContainer
+      agent:
+        websocket: true
+        containerCap: 10
+        garbageCollection:
+          enabled: true
+      additionalClouds:
+        remote:
+          kubernetesURL: https://remote.example.com
+          controller: null
+          agent:
+            websocket: null
+            garbageCollection: null
+        remote2:
+          kubernetesURL: https://remote2.example.com
+          kubernetesServerCertificate: null
+          controller:
+            cloudTraits: null
+          agent: null
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      # null values inherit
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'containerCapStr: "10"\n[ ]+garbageCollection:\n(?:[ ]+\w[^\n]*\n)*?[ ]+webSocket: true\n(?:[ ]+\w[^\n]*\n)*?[ ]+name: "remote"\n[ ]+traits:\n[ ]+- ephemeralContainer\n(?:[ ]+\w[^\n]*\n)*?[ ]+serverCertificate: \|-\n[ ]+CERTDATA\n'
+      - matchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'containerCapStr: "10"\n[ ]+garbageCollection:\n(?:[ ]+\w[^\n]*\n)*?[ ]+webSocket: true\n(?:[ ]+\w[^\n]*\n)*?[ ]+name: "remote2"\n'
+      # except cloudTraits and kubernetesServerCertificate, which null clears
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote2"\n[ ]+traits:'
+      - notMatchRegex:
+          path: data["jcasc-default-config.yaml"]
+          pattern: 'name: "remote2"[\s\S]*serverCertificate'
+  - it: securityRealm and authorizationStrategy without defaultConfig
+    set:
+      controller:
+        JCasC:
+          defaultConfig: false
+          securityRealm: |-
+            local:
+              allowsSignup: false
+          authorizationStrategy: |-
+            loggedInUsersCanDoAnything:
+              allowAnonymousRead: false
+    release:
+      namespace: default
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        isKind:
+          of: ConfigMap
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: RELEASE-NAME-jenkins-jenkins-config-securityrealm
+      - documentIndex: 0
+        isNotEmpty:
+          path: data["securityrealm.yaml"]
+      - documentIndex: 0
+        matchRegex:
+          path: data["securityrealm.yaml"]
+          pattern: "securityRealm:"
+      - documentIndex: 0
+        matchRegex:
+          path: data["securityrealm.yaml"]
+          pattern: "allowsSignup: false"
+      - documentIndex: 1
+        isKind:
+          of: ConfigMap
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: RELEASE-NAME-jenkins-jenkins-config-authorizationstrategy
+      - documentIndex: 1
+        isNotEmpty:
+          path: data["authorizationstrategy.yaml"]
+      - documentIndex: 1
+        matchRegex:
+          path: data["authorizationstrategy.yaml"]
+          pattern: "authorizationStrategy:"
+      - documentIndex: 1
+        matchRegex:
+          path: data["authorizationstrategy.yaml"]
+          pattern: "allowAnonymousRead: false"
+  - it: securityRealm and authorizationStrategy in configScripts should not create separate configmaps
+    set:
+      controller:
+        JCasC:
+          defaultConfig: false
+          configScripts:
+            security: |
+              jenkins:
+                securityRealm:
+                  local:
+                    allowsSignup: false
+                authorizationStrategy:
+                  loggedInUsersCanDoAnything:
+                    allowAnonymousRead: false
+          securityRealm: |-
+            local:
+              allowsSignup: false
+          authorizationStrategy: |-
+            loggedInUsersCanDoAnything:
+              allowAnonymousRead: false
+    release:
+      namespace: default
+    asserts:
+      - hasDocuments:
+          count: 1
+      - documentIndex: 0
+        isKind:
+          of: ConfigMap
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: RELEASE-NAME-jenkins-jenkins-config-security
+      - documentIndex: 0
+        isNotEmpty:
+          path: data["security.yaml"]
+      - documentIndex: 0
+        matchRegex:
+          path: data["security.yaml"]
+          pattern: "securityRealm:"
+      - documentIndex: 0
+        matchRegex:
+          path: data["security.yaml"]
+          pattern: "authorizationStrategy:"
+
+  - it: none lts version
+    chart:
+      version: 5.8.115
+      appVersion: 2.543
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]
+  - it: none lts version
+    set:
+      controller:
+        image:
+          tag: "2.543"
+    release:
+      namespace: default
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - hasDocuments:
+          count: 1
+      - isNotEmpty:
+          path: data["jcasc-default-config.yaml"]
+      - matchRegex:
+          path: metadata.labels["helm.sh/chart"]
+          pattern: ^jenkins-
+      - matchSnapshot:
+          path: data["jcasc-default-config.yaml"]

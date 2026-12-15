@@ -1,0 +1,3 @@
+controller:
+  serviceType: NodePort
+  nodePort: 32000

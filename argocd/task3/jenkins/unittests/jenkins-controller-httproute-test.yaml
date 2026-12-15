@@ -1,0 +1,315 @@
+suite: Controller HTTPRoute
+release:
+  name: my-release
+  namespace: my-namespace
+templates:
+  - jenkins-controller-httproute.yaml
+tests:
+  - it: uses the release namespace by default
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: my-namespace
+  - it: uses the namespace override without changing explicit reference namespaces
+    set:
+      namespaceOverride: target-namespace
+      controller:
+        httpRoute:
+          enabled: true
+          parentRefs:
+            - name: shared-gateway
+              namespace: networking
+            - name: local-gateway
+          extraRules:
+            - backendRefs:
+                - name: shared-service
+                  namespace: services
+                  port: 8081
+                - name: local-service
+                  port: 8082
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: target-namespace
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: networking
+      - notExists:
+          path: spec.parentRefs[1].namespace
+      - equal:
+          path: spec.rules[0].backendRefs[0].namespace
+          value: services
+      - notExists:
+          path: spec.rules[0].backendRefs[1].namespace
+      - notExists:
+          path: spec.rules[1].backendRefs[0].namespace
+  - it: reuses ingress hostnames when reuse is enabled
+    set:
+      controller:
+        ingress:
+          hostName: jenkins.example.com
+          resourceRootUrl: root.jenkins.example.com
+        httpRoute:
+          enabled: true
+          apiVersion: gateway.networking.k8s.io/v1
+          kind: HTTPRoute
+          reuseIngressConfiguration: true
+          parentRefs:
+            - name: shared-gateway
+              namespace: networking
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.hostnames
+          value:
+            - jenkins.example.com
+            - root.jenkins.example.com
+  - it: renders templates in the reused ingress hostnames like the ingress does
+    set:
+      controller:
+        ingress:
+          hostName: "{{ .Release.Name }}.example.com"
+          resourceRootUrl: "{{ .Release.Name }}-assets.example.com"
+        httpRoute:
+          enabled: true
+          reuseIngressConfiguration: true
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - my-release.example.com
+            - my-release-assets.example.com
+  - it: renders templates in explicit hostnames
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          hostnames:
+            - "{{ .Release.Name }}.example.com"
+            - static.example.com
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - my-release.example.com
+            - static.example.com
+  - it: renders hostnames that are not strings
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          hostnames:
+            - 123
+            - jenkins.example.com
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - "123"
+            - jenkins.example.com
+  - it: trims the rendered hostnames
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          hostnames:
+            - "{{ .Release.Name }}.example.com "
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - my-release.example.com
+  - it: fails for a hostname that is a map
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          hostnames:
+            - name: jenkins.example.com
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.httpRoute: a hostname must be a string, not a map"
+  - it: fails for an explicit hostname that is empty
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          hostnames:
+            - ~
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.httpRoute: a hostname is empty after rendering its template"
+  - it: fails for an explicit hostname that is only spaces
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          hostnames:
+            - "  "
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.httpRoute: a hostname is empty after rendering its template"
+  - it: fails for a reused hostname that renders empty, instead of matching every hostname
+    set:
+      controller:
+        ingress:
+          hostName: "{{ .Values.notSet }}"
+        httpRoute:
+          enabled: true
+          reuseIngressConfiguration: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.httpRoute: a hostname is empty after rendering its template"
+  - it: uses explicit hostnames when reuse is disabled
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          apiVersion: gateway.networking.k8s.io/v1
+          kind: HTTPRoute
+          reuseIngressConfiguration: false
+          hostnames:
+            - external.jenkins.example.com
+            - internal.jenkins.example.com
+          parentRefs:
+            - name: shared-gateway
+              namespace: networking
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.hostnames
+          value:
+            - external.jenkins.example.com
+            - internal.jenkins.example.com
+  - it: renders annotations when set
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          apiVersion: gateway.networking.k8s.io/v1
+          kind: HTTPRoute
+          reuseIngressConfiguration: false
+          hostnames:
+            - jenkins.example.com
+          parentRefs:
+            - name: shared-gateway
+              namespace: networking
+          annotations:
+            example.com/key: value
+            another.io/annotation: "true"
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            example.com/key: value
+            another.io/annotation: "true"
+  - it: does not render annotations when not set
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          apiVersion: gateway.networking.k8s.io/v1
+          kind: HTTPRoute
+          reuseIngressConfiguration: false
+          hostnames:
+            - jenkins.example.com
+          parentRefs:
+            - name: shared-gateway
+              namespace: networking
+    asserts:
+      - notExists:
+          path: metadata.annotations
+  - it: renders filters on the default rule when extra rules are configured
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          apiVersion: gateway.networking.k8s.io/v1
+          kind: HTTPRoute
+          reuseIngressConfiguration: false
+          hostnames:
+            - jenkins.example.com
+          parentRefs:
+            - name: shared-gateway
+              namespace: networking
+          extraRules:
+            - matches:
+                - path:
+                    type: PathPrefix
+                    value: /health
+              backendRefs:
+                - name: health-service
+                  port: 8081
+          filters:
+            - type: ResponseHeaderModifier
+              responseHeaderModifier:
+                set:
+                  - name: Strict-Transport-Security
+                    value: "max-age=31536000; includeSubDomains"
+                  - name: X-Jenkins-Release
+                    value: "{{ .Release.Name }}"
+    asserts:
+      - notExists:
+          path: spec.rules[0].filters
+      - equal:
+          path: spec.rules[1].backendRefs
+          value:
+            - name: my-release-jenkins
+              port: 8080
+      - equal:
+          path: spec.rules[1].filters
+          value:
+            - type: ResponseHeaderModifier
+              responseHeaderModifier:
+                set:
+                  - name: Strict-Transport-Security
+                    value: "max-age=31536000; includeSubDomains"
+                  - name: X-Jenkins-Release
+                    value: my-release
+  - it: renders timeouts on the default rule when set
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          timeouts:
+            request: 300s
+            backendRequest: 300s
+    asserts:
+      - equal:
+          path: spec.rules[0].timeouts
+          value:
+            request: 300s
+            backendRequest: 300s
+  - it: does not render timeouts when not set
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+    asserts:
+      - notExists:
+          path: spec.rules[0].timeouts
+  - it: matches snapshot
+    set:
+      controller:
+        httpRoute:
+          enabled: true
+          apiVersion: gateway.networking.k8s.io/v1
+          kind: HTTPRoute
+          reuseIngressConfiguration: false
+          hostnames:
+            - external.jenkins.example.com
+            - internal.jenkins.example.com
+          parentRefs:
+            - name: shared-gateway
+              namespace: networking
+    asserts:
+      - notExists:
+          path: spec.rules[0].filters
+      - matchSnapshot:
+          path: spec
