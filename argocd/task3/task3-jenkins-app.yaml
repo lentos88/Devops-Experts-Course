@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: jenkins
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lentos88/Devops-Experts-Course.git
+    path: argocd/task3/jenkins
+    targetRevision: HEAD
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-nodeport.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: jenkins
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+    - CreateNamespace=true    
+
+
