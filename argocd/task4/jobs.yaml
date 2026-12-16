@@ -1,0 +1,119 @@
+# ---------- PreSync : wave 1 ----------
+# delete-policy BeforeHookCreation -> old Job is deleted right before the next run
+# (keeps the most recent one around so you can inspect it)
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: one
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: one
+          image: alpine:latest
+          command: ["sh", "-c", "echo 'PreSync / Job one'; sleep 3"]
+---
+# ---------- PreSync : wave 2 ----------
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: two
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: two
+          image: alpine:latest
+          command: ["sh", "-c", "echo 'PreSync / Job two'; sleep 3"]
+---
+# ---------- Sync hook : wave 1 ----------
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: three
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: three
+          image: alpine:latest
+          command: ["sh", "-c", "echo 'Sync hook / Job three'; sleep 3"]
+---
+# ---------- Sync hook : wave 2----------
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: four
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: four
+          image: alpine:latest
+          command: ["sh", "-c", "echo 'Sync hook / Job four'; sleep 3"]
+---
+# ---------- Sync hook : wave 3 ----------
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: five
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: five
+          image: alpine:latest
+          command: ["sh", "-c", "echo 'Sync hook / Job five'; sleep 3"]
+---
+# ---------- PostSync : wave 1 ----------
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: six
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: six
+          image: alpine:latest
+          command: ["sh", "-c", "echo 'PostSync / Job six'; sleep 3"]
